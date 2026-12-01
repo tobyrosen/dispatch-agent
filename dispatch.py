@@ -5,27 +5,27 @@ import argparse
 import atexit
 import base64
 import hashlib
-from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
+import ipaddress
 import json
 import os
-from pathlib import Path
 import random
 import re
 import selectors
-import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
-import ipaddress
+from contextlib import contextmanager
+from pathlib import Path
+
 
 def load_local_extensions(namespace, entrypoint):
     """Load trusted *_private.py modules beside this script, never from cwd/PATH.
@@ -47,10 +47,6 @@ def load_local_extensions(namespace, entrypoint):
 
 def log_usage(*_args, **_kwargs):
     """Optional usage observer; the standalone client does not persist billing data."""
-    return None
-
-
-import tomllib
 
 
 LOCAL_CONFIGURED = False
@@ -152,7 +148,7 @@ def validate_http_url(url):
     try:
         parsed = urllib.parse.urlsplit(url)
         host = parsed.hostname
-        port = parsed.port
+        _ = parsed.port  # Accessing the property validates the port.
     except (TypeError, ValueError) as exc:
         raise DelegateError("invalid HTTP URL") from exc
     if not host or parsed.username is not None or parsed.password is not None or "#" in url:
@@ -187,12 +183,25 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise DelegateError("HTTP redirects are disabled")
 
 
-urllib.request.install_opener(urllib.request.build_opener(_NoRedirect()))
+# Use a private, HTTP-only opener. build_opener would also install file, FTP,
+# and data URL handlers and install_opener would affect unrelated callers.
+_HTTP_OPENER = urllib.request.OpenerDirector()
+for _handler in (
+    urllib.request.ProxyHandler(),
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    urllib.request.HTTPDefaultErrorHandler(),
+    urllib.request.HTTPErrorProcessor(),
+    urllib.request.UnknownHandler(),
+    _NoRedirect(),
+):
+    _HTTP_OPENER.add_handler(_handler)
+del _handler
 
 
 def _open_url(req, timeout):
     validate_http_url(req.full_url)
-    return urllib.request.urlopen(req, timeout=timeout)
+    return _HTTP_OPENER.open(req, timeout=timeout)
 
 
 def _read_limited(stream, limit=HTTP_BODY_LIMIT):
@@ -469,7 +478,6 @@ def check_channel_down():
     The owning session alerts CoS through A2A and holds every decision.
     Retain this compatibility entry point without gating or killing workers.
     """
-    return None
 
 
 def terminate_worker(proc):
@@ -884,12 +892,13 @@ def prepare_skills(spec, args, lane):
     if getattr(args, "dry_run", False) and not getattr(args, "dry_run_route", False):
         return _prepare_skills_legacy(spec, args, lane)
     try:
-        from skillroute.shadow_hook import prepare_skills as routed_prepare
         from types import SimpleNamespace
+
+        from skillroute.shadow_hook import prepare_skills as routed_prepare
         return routed_prepare(SimpleNamespace(**globals()), spec, args, lane)
     except SkillsError:
         raise
-    except (Exception, SystemExit) as exc:
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - optional observers must not break legacy launches
         # Import/config/observer faults never prevent a legacy shadow launch.
         print("delegate.py skill route: verdict=REVIEW note=observer failure "
               + type(exc).__name__, file=sys.stderr)
@@ -1078,12 +1087,7 @@ def _looks_like_codex_wrapper(line):
         return False
     lower = s.lower()
     return (
-        lower.startswith("codex ")
-        or lower.startswith("model:")
-        or lower.startswith("provider:")
-        or lower.startswith("tokens:")
-        or lower.startswith("usage:")
-        or lower.startswith("reasoning:")
+        lower.startswith(("codex ", "model:", "provider:", "tokens:", "usage:", "reasoning:"))
         or lower in {"---", "```"}
     )
 
@@ -1150,7 +1154,6 @@ def cursor_launch(
         argv.extend(['--mode', 'ask'])
     argv.extend(['--', spec])
     yield {'argv': argv, 'env': env, 'env_report': {'set': {}, 'unset': list(_GITHUB_SCRUBBED_ENV_VARS) if INHERIT_CHILD_ENV else [], 'inherit_other_environment': INHERIT_CHILD_ENV, 'pass_env': list(PASS_ENV)}, 'hook_files': {}, 'disabled_plugins': []}
-    return
 
 def run_cursor(
     model,
@@ -1844,7 +1847,6 @@ def dry_run_preflight(args, plan):
 
 def validate_options(args, plan, phase):
     """Optional validation at the boundary of shared capability checks."""
-    return None
 
 
 def validate_backend_options(args, plan):
@@ -1894,9 +1896,8 @@ def main(argv=None):
     hook_error = before_launch({"args": args, "plan": plan})
     if hook_error:
         raise DelegateError(hook_error)
-    if args.fast:
-        if plan["lane"] not in {"codex", "cursor"}:
-            raise DelegateError("--fast is codex/cursor-lane only")
+    if args.fast and plan["lane"] not in {"codex", "cursor"}:
+        raise DelegateError("--fast is codex/cursor-lane only")
     if nested_codex_capability() and plan["lane"] != "codex":
         raise DelegateError(
             f"nested delegation refused: {NESTED_CODEX_CAPABILITY_ENV} permits Codex models only"
@@ -2024,7 +2025,7 @@ def main(argv=None):
         output = _dispatch_backend(args, plan, spec, prepared_images)
     except (ChannelDownError, GrantsError):
         raise
-    except Exception as e:  # noqa: BLE001 - re-raised unchanged unless a vendor limit
+    except Exception as e:
         detail = str(e)
         if isinstance(e, subprocess.TimeoutExpired):
             raise

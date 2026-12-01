@@ -2,11 +2,9 @@
 """Bounded web and file tool loop for configured HTTP models."""
 
 import argparse
-from contextlib import contextmanager
 import ipaddress
 import json
 import os
-from pathlib import Path
 import secrets
 import signal
 import socket
@@ -14,9 +12,11 @@ import stat
 import subprocess
 import sys
 import time
-from urllib import error as urllib_error
+from contextlib import contextmanager
+from pathlib import Path
 from urllib import parse as urllib_parse
 from urllib import request
+
 
 def log_usage(*_args, **_kwargs):
     return None
@@ -353,7 +353,7 @@ def _read_file(args, allowed_dirs):
                 if total_chars > READ_CHAR_LIMIT:
                     while chunk := f.read(64_000):
                         total_chars += len(chunk)
-    except Exception as err:
+    except (DelegateError, OSError, ValueError) as err:
         return {"error": f"{type(err).__name__}: {str(err)[:400]}"}
 
     # Signal truncation so the caller knows the whole file was not read.
@@ -400,7 +400,7 @@ def _write_file(args, allowed_dirs):
                     os.unlink(temporary, dir_fd=parent_fd)
                 except FileNotFoundError:
                     pass
-    except Exception as err:
+    except (DelegateError, OSError, ValueError) as err:
         return {"error": f"{type(err).__name__}: {str(err)[:400]}"}
     return {"path": resolved, "bytes": len(content.encode("utf-8"))}
 
@@ -416,7 +416,7 @@ def _list_dir(args, allowed_dirs):
                 entries = sorted(os.listdir(fd))
             finally:
                 os.close(fd)
-    except Exception as err:
+    except (DelegateError, OSError, ValueError) as err:
         return {"error": f"{type(err).__name__}: {str(err)[:400]}"}
     return {"path": resolved, "entries": entries}
 
@@ -467,7 +467,7 @@ def _run_command(args, allowed_dirs):
             "stderr": "",
             "cwd": cwd,
         }
-    except Exception as err:
+    except (DelegateError, OSError, ValueError) as err:
         return {"error": f"{type(err).__name__}: {str(err)[:400]}"}
     return {
         "rc": proc.returncode,
@@ -660,7 +660,7 @@ def _run_openrouter_agent(model, spec, timeout, max_iters, trace, write_dirs, ex
             payload = _openrouter_chat(token, slug, messages, tools, timeout)
         except DelegateError:
             raise
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise DelegateError(
                 f"chat call failed on iter {i + 1}: {type(e).__name__}: {str(e)[:500]}"
             ) from e
@@ -778,7 +778,7 @@ def run_agent(model, spec, timeout, max_iters, trace, write_dirs, extra_enabled)
                 messages=messages,
                 tools=tools,
             )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             raise DelegateError(f"chat call failed on iter {i + 1}: {type(e).__name__}: {str(e)[:500]}") from e
 
         _usage = _as_dict(_get(resp, "usage", None)) or {}
