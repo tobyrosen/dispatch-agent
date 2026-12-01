@@ -5,14 +5,16 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib import request
+from urllib.request import Request
 
 import pytest
 
@@ -54,14 +56,14 @@ def test_shell_flag_and_config_warn(tmp_path):
     task.write_text("Task: inspect\n## Grants\npaths-write: ./**\nnetwork: no\ngithub-writes: no\ntools: none\n")
     command = [sys.executable, str(cli), "--model", "example", "--backend", "ollama", "--spec", str(task), "--cwd", str(tmp_path), "--write", "--dry-run", "--no-preflight"]
     env = {"HOME": str(home), "PATH": os.environ.get("PATH", ""), "DELEGATE_NESTED_CODEX_CAPABILITY": ""}
-    normal = subprocess.run(command, env=env, capture_output=True, text=True)
+    normal = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
     assert normal.returncode == 0 and "unconfined" not in normal.stderr
-    flagged = subprocess.run(command + ["--unsafe-shell"], env=env, capture_output=True, text=True)
+    flagged = subprocess.run(command + ["--unsafe-shell"], env=env, capture_output=True, text=True, check=False)
     assert flagged.returncode == 0 and "WARNING" in flagged.stderr and "unconfined" in flagged.stderr
     config = home / ".config/dispatch-agent/config.toml"
     config.parent.mkdir(parents=True)
     config.write_text("[general]\nallow_shell_tool = true\n")
-    configured = subprocess.run(command, env=env, capture_output=True, text=True)
+    configured = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
     assert configured.returncode == 0 and "WARNING" in configured.stderr
 
 
@@ -179,6 +181,29 @@ def test_provider_url_redirect_and_body_caps():
         delegate._read_limited(io.BytesIO(b"x" * 11), 10)
 
 
+def test_provider_transport_does_not_follow_http_redirects():
+    paths = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            paths.append(self.path)
+            self.send_response(302 if self.path == "/start" else 200)
+            self.send_header("Location", "/target")
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            req = Request(f"http://127.0.0.1:{server.server_port}/start")
+            with pytest.raises(delegate.DelegateError, match="redirects are disabled"):
+                delegate._open_url(req, timeout=1)
+            assert paths == ["/start"]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 @pytest.mark.parametrize("host", ["http://example.org", "https://user:password@example.org", "file:///tmp/socket"])
 def test_ollama_sdk_rejects_unsafe_host_before_client(monkeypatch, host):
     calls = []
@@ -247,12 +272,18 @@ def test_file_tools_reject_symlinks_and_replace_atomically(tmp_path):
 def test_dry_run_redacts_prompt_and_directive(tmp_path):
     task = tmp_path / "task.md"
     task.write_text("SECRET-PROMPT\n")
+    # Preflight only checks for the executable. This local stand-in must never run.
+    codex = tmp_path / "codex"
+    codex.write_text("#!/bin/sh\n: > unexpected-launch\nexit 99\n")
+    codex.chmod(0o700)
     public_cli = tmp_path / "dispatch.py"
     shutil.copy2(delegate.__file__, public_cli)
-    result = subprocess.run([sys.executable, str(public_cli), "--model", "example", "--backend", "codex", "--spec", str(task), "--directive", "SECRET-DIRECTIVE", "--dry-run"], cwd=tmp_path, env={"HOME": str(tmp_path), "PATH": os.environ.get("PATH", ""), "DELEGATE_NESTED_CODEX_CAPABILITY": ""}, text=True, capture_output=True)
+    result = subprocess.run([sys.executable, str(public_cli), "--model", "example", "--backend", "codex", "--spec", str(task), "--directive", "SECRET-DIRECTIVE", "--dry-run"], cwd=tmp_path, env={"HOME": str(tmp_path), "PATH": str(tmp_path), "DELEGATE_NESTED_CODEX_CAPABILITY": ""}, text=True, capture_output=True, check=False)
+    assert not (tmp_path / "unexpected-launch").exists()
     assert result.returncode == 0, result.stderr
     assert "SECRET-PROMPT" not in result.stdout and "SECRET-DIRECTIVE" not in result.stdout
     plan = json.loads(result.stdout)
+    assert plan["preflight"]["binary"] == {"name": "codex", "on_path": True}
     assert plan["prompt"] == {"bytes": len(task.read_bytes()), "sha256": hashlib.sha256(task.read_bytes()).hexdigest()}
 
 

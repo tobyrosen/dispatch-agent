@@ -1,13 +1,12 @@
 """Public dry-run and verified CLI failure regressions."""
 import importlib.util
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import threading
 import json
-import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -31,7 +30,7 @@ def dry(outsider, backend, *flags, env_extra=None):
     env.update(env_extra or {})
     command = [sys.executable, str(cli), "--model", "example", "--backend", backend,
                "--spec", str(spec), "--dry-run", *flags]
-    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    result = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
     return result, json.loads(result.stdout)
 
 
@@ -137,7 +136,7 @@ def test_public_live_messages_use_script_name_and_omit_private_status(outsider):
         env = {"HOME": str(home), "PATH": "", "TEST_KEY": "placeholder", "DELEGATE_NESTED_CODEX_CAPABILITY": ""}
         result = subprocess.run([sys.executable, str(cli), "--model", "example", "--backend", "openai-compatible",
                                  "--base-url", f"http://127.0.0.1:{server.server_port}", "--api-key-env", "TEST_KEY",
-                                 "--spec", str(task)], env=env, capture_output=True, text=True)
+                                 "--spec", str(task)], env=env, capture_output=True, text=True, check=False)
         assert result.returncode == 0, result.stderr
         assert "dispatch.py launch:" in result.stdout
         assert "headroom:" not in result.stdout + result.stderr

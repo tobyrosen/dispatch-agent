@@ -2,13 +2,13 @@
 
 import json
 import os
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -35,7 +35,7 @@ def test_backend_dry_run(public_copy, backend):
                "--model-id", "vendor/example", "--spec", str(spec), "--dry-run", "--no-preflight"]
     if backend == "openai-compatible":
         command.extend(["--base-url", "https://api.example.invalid/v1"])
-    result = subprocess.run(command, env=env, text=True, capture_output=True)
+    result = subprocess.run(command, env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     plan = json.loads(result.stdout)
     assert plan["model_requested"] == "example"
@@ -51,7 +51,7 @@ def test_configured_model_dry_run(public_copy):
         '[models.small]\nbackend = "codex"\nmodel = "vendor/small"\n'
     )
     result = subprocess.run([sys.executable, str(cli), "--model", "small", "--spec", str(spec), "--dry-run", "--no-preflight"],
-                            env=env, text=True, capture_output=True)
+                            env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["model_resolved"] == "vendor/small"
 
@@ -68,7 +68,7 @@ def test_configured_cooldown_refuses_before_launch(public_copy):
     marker.parent.mkdir(parents=True)
     marker.write_text(json.dumps({"codex": {"until": time.time() + 300}}))
     result = subprocess.run([sys.executable, str(cli), "--model", "small", "--spec", str(spec)],
-                            env=env, text=True, capture_output=True)
+                            env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 3
     assert "cooldown_until" in result.stderr
 
@@ -76,10 +76,10 @@ def test_configured_cooldown_refuses_before_launch(public_copy):
 def test_missing_key_names_variable(public_copy):
     cli, _spec, _home, env = public_copy
     result = subprocess.run([sys.executable, "-c", "import dispatch as d; d.op_read('EXAMPLE_API_KEY', 1)"],
-                            cwd=cli.parent, env=env, text=True, capture_output=True)
+                            cwd=cli.parent, env=env, text=True, capture_output=True, check=False)
     if cli.name == "delegate.py":
         result = subprocess.run([sys.executable, "-c", "import delegate as d; d.op_read('EXAMPLE_API_KEY', 1)"],
-                                cwd=cli.parent, env=env, text=True, capture_output=True)
+                                cwd=cli.parent, env=env, text=True, capture_output=True, check=False)
     assert result.returncode != 0
     assert "EXAMPLE_API_KEY" in result.stderr
 
@@ -87,7 +87,7 @@ def test_missing_key_names_variable(public_copy):
 def test_web_help_without_optional_library(public_copy):
     cli, _spec, _home, env = public_copy
     web = cli.parent / ("dispatch_web.py" if cli.name == "dispatch.py" else "delegate_web.py")
-    result = subprocess.run([sys.executable, str(web), "--help"], env=env, text=True, capture_output=True)
+    result = subprocess.run([sys.executable, str(web), "--help"], env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert "--write-dir" in result.stdout
 
@@ -119,7 +119,7 @@ def test_http_backend_uses_configured_endpoint_and_model(public_copy, backend):
         cmd = [sys.executable, str(cli), "--model", "sample", "--backend", backend,
                "--model-id", "vendor/sample", "--base-url", f"http://127.0.0.1:{server.server_port}",
                "--api-key-env", "TEST_API_KEY", "--spec", str(spec)]
-        result = subprocess.run(cmd, env=env, text=True, capture_output=True)
+        result = subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
         assert result.returncode == 0, result.stderr
         assert result.stdout.rstrip().endswith("response ok")
         assert "headroom:" not in result.stdout + result.stderr
@@ -148,7 +148,7 @@ out = w._read_file({'path': sys.argv[2]}, [sys.argv[3]])
 print(json.dumps({'truncated': out['truncated'], 'total_chars': out['total_chars']}))
 """
     result = subprocess.run([sys.executable, "-c", code, module, str(allowed / "large.txt"), str(allowed)],
-                            cwd=cli.parent, env=env, text=True, capture_output=True)
+                            cwd=cli.parent, env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"truncated": True, "total_chars": 61_000}
 
@@ -174,7 +174,7 @@ content, calls = w.run_agent('example', 'write file', 3, 3, False, [sys.argv[3]]
 print(json.dumps({'content': content, 'calls': calls}))
 """
     result = subprocess.run([sys.executable, "-c", code, module, str(target), str(allowed)],
-                            cwd=cli.parent, env=env, text=True, capture_output=True)
+                            cwd=cli.parent, env=env, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"content": "done", "calls": 1}
     assert target.read_text() == "written"
