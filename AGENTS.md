@@ -29,7 +29,7 @@ python3.11 dispatch_web.py --help
 python3.11 -m pytest -q -p no:cacheprovider tests/
 ```
 
-The dry-run redaction test expects `codex` on `PATH`; no login or provider credentials are needed. Tests use mocks and local loopback servers.
+Tests use a local stand-in for Codex preflight, mocks, and loopback servers. No provider CLI, login, or credentials are needed.
 
 ## Release Process
 
