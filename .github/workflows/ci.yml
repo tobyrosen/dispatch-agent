@@ -7,4 +7,4 @@ on:
 
 jobs:
   ci:
-    uses: tobyrosen/oss-workflows/.github/workflows/ci.yml@v1
+    uses: tobyrosen/oss-workflows/.github/workflows/ci.yml@0be377b28016a09f82de723558a5c1fa965f27e4 # v4.3
