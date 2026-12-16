@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dispatch-agent"
-version = "0.1.0"
+version = "1.0.0"
 description = "Hand a scoped task to Codex, Cursor, Ollama, OpenRouter, or any OpenAI-compatible model from one CLI."
 readme = "README.md"
 requires-python = ">=3.11"
